@@ -265,8 +265,20 @@ sub start ($$;%) {
     }; # $sserver
 
     $args{signal}->manakai_onabort (sub {
+      my @closed = map { $_->closed } values %connections;
       for my $con (values %connections) {
-        eval { $con->{connection}->abort ('server shutdown') };
+        eval { $con->close_after_current_response (timeout => 0) };
+      }
+      if (@closed) {
+        ## Wait for the connections to be closed while the event loop
+        ## is still running, up to a bounded time.
+        my $wait = AE::cv;
+        my $sent = 0;
+        my $end = sub { $wait->send unless $sent++ };
+        my $timer = AE::timer 5, 0, $end;
+        Promise->all (\@closed)->then ($end, $end);
+        $wait->recv;
+        undef $timer;
       }
       $cv->end;
       undef $pserver;

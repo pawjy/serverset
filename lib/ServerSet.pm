@@ -529,6 +529,17 @@ sub run ($$$%) {
         (defined $pid_file ? $pid_file->write_byte_string ($$) : undef),
       ])->then (sub {
         return {data => $data, done => Promise->all (\@done)->finally (sub {
+          ## Break references retained by the server instance graph so
+          ## that they are not left to global destruction.
+          @started = ();
+          @done = ();
+          %$acs = ();
+          %$handlers = ();
+          %$data_send = ();
+          %$data_receive = ();
+          %$try_counts = ();
+          %$waitings = ();
+          undef $gen;
           return $pid_file->remove_tree if defined $pid_file;
         })->finally (sub {
           undef $run_instance;
