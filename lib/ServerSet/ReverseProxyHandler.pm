@@ -140,6 +140,16 @@ sub start ($$;%) {
       return $args;
     }; # $code
 
+    my %connections;
+    my $add_connection = sub {
+      my $con = $_[0];
+      $connections{$con} = $con;
+      $con->closed->finally (sub {
+        delete $connections{$con};
+        $cv->end;
+      });
+    };
+
     my $lpurl = $prepared->{http_local_url};
     my $pserver = tcp_server $lpurl->host->to_ascii, $lpurl->port, sub {
       $cv->begin;
@@ -147,7 +157,7 @@ sub start ($$;%) {
           (\@_, {
             handle_request => $code,
           });
-      $con->closed->finally (sub { $cv->end });
+      $add_connection->($con);
     }; # $pserver
 
     my $gen = Web::Transport::PKI::Generator->new;
@@ -250,11 +260,18 @@ sub start ($$;%) {
           },
           handle_request => $code,
         });
-        $con->closed->finally (sub { $cv->end });
+        $add_connection->($con);
       });
     }; # $sserver
 
-    $args{signal}->manakai_onabort (sub { $cv->end; undef $pserver; undef $sserver });
+    $args{signal}->manakai_onabort (sub {
+      for my $con (values %connections) {
+        eval { $con->{connection}->abort ('server shutdown') };
+      }
+      $cv->end;
+      undef $pserver;
+      undef $sserver;
+    });
     die $args{signal}->manakai_error if $args{signal}->aborted;
     return [$data, Promise->from_cv ($cv)];
   })->catch (sub {
@@ -268,7 +285,7 @@ sub start ($$;%) {
 
 =head1 LICENSE
 
-Copyright 2018-2019 Wakaba <wakaba@suikawiki.org>.
+Copyright 2018-2026 Wakaba <wakaba@suikawiki.org>.
 
 This library is free software; you can redistribute it and/or modify
 it under the same terms as Perl itself.
